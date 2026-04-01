@@ -2,10 +2,12 @@ import { useState, useEffect } from 'react';
 import { GeneratedFile } from '@/types';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Button } from '@/components/ui/button';
-import { FileCode2, FileJson, FileText, FileImage, Folder, Code2, Copy, Check } from 'lucide-react';
+import { FileCode2, FileJson, FileText, FileImage, Folder, Code2, Copy, Check, Download } from 'lucide-react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus, vs } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { useTheme } from 'next-themes';
+import { toast } from 'sonner';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 interface CodeViewerProps {
   files: GeneratedFile[];
@@ -52,19 +54,61 @@ export function CodeViewer({ files }: CodeViewerProps) {
   const currentTheme = theme === 'system' ? systemTheme : theme;
   const syntaxStyle = currentTheme === 'dark' ? vscDarkPlus : vs;
 
-  // If files change and selectedFile is not in the new list, select the first one
-  if (files.length > 0 && (!selectedFile || !files.find(f => f.path === selectedFile.path))) {
-    setSelectedFile(files[0]);
-  }
+  // If files change, ensure selectedFile points to the latest version in the files array
+  useEffect(() => {
+    if (files.length > 0) {
+      const previewFile = files.find(f => f.path.includes('preview.html'));
+      
+      if (!selectedFile) {
+        // Initial load
+        setSelectedFile(previewFile || files[0]);
+        if (previewFile) setViewMode('preview');
+      } else {
+        // Find the updated version of the currently selected file
+        const updatedSelectedFile = files.find(f => f.path === selectedFile.path);
+        if (updatedSelectedFile) {
+          setSelectedFile(updatedSelectedFile);
+        } else {
+          // If the selected file was deleted, fallback to preview or first file
+          setSelectedFile(previewFile || files[0]);
+          if (previewFile) setViewMode('preview');
+        }
+      }
+    } else {
+      setSelectedFile(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [files]); // We intentionally omit selectedFile to avoid infinite loops, we only care when files change
 
   const handleCopy = async () => {
     if (!selectedFile) return;
     try {
       await navigator.clipboard.writeText(selectedFile.content);
       setIsCopied(true);
+      toast.success('Đã copy nội dung file!');
       setTimeout(() => setIsCopied(false), 2000);
     } catch (err) {
       console.error('Failed to copy text: ', err);
+      toast.error('Lỗi khi copy nội dung file!');
+    }
+  };
+
+  const handleDownload = () => {
+    if (!selectedFile) return;
+    try {
+      const blob = new Blob([selectedFile.content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = selectedFile.path.split('/').pop() || 'file.txt';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(`Đã tải xuống ${a.download}`);
+    } catch (err) {
+      console.error('Failed to download file: ', err);
+      toast.error('Lỗi khi tải xuống file!');
     }
   };
 
@@ -98,8 +142,8 @@ export function CodeViewer({ files }: CodeViewerProps) {
 
     // If it already has an HTML structure, try to inject missing ones if not already replaced
     if (htmlContent.toLowerCase().includes('<html')) {
-      // For PHP files, we aggressively inject CSS/JS because they might use WP functions for enqueuing
-      if (file.path.endsWith('.php')) {
+      // For PHP and HTML files, we aggressively inject CSS/JS because they might use WP functions for enqueuing
+      if (file.path.endsWith('.php') || file.path.endsWith('.html')) {
         if (cssTags && !htmlContent.includes('<style>')) {
           htmlContent = htmlContent.replace('</head>', `${cssTags}\n</head>`);
         }
@@ -146,44 +190,44 @@ export function CodeViewer({ files }: CodeViewerProps) {
   }
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-background">
-      {/* File Explorer Sidebar */}
-      <div className="w-64 border-r border-border flex flex-col bg-muted/20">
-        <div className="p-3 border-b border-border bg-muted/30 font-medium text-sm flex items-center gap-2">
+    <div className="flex flex-col md:flex-row h-full w-full overflow-hidden bg-background">
+      {/* File Explorer Sidebar / Topbar */}
+      <div className="w-full md:w-64 border-b md:border-b-0 md:border-r border-border flex flex-col bg-muted/20 shrink-0">
+        <div className="hidden md:flex p-3 border-b border-border bg-muted/30 font-medium text-sm items-center gap-2">
           <Folder className="w-4 h-4 text-muted-foreground" />
           <span>Project Files</span>
         </div>
-        <ScrollArea className="flex-1">
-          <div className="p-2 flex flex-col gap-1">
+        <div className="w-full md:flex-1 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto custom-scrollbar">
+          <div className="p-2 flex flex-row md:flex-col gap-1 w-max md:w-full">
             {files.map((file) => (
               <button
                 key={file.path}
                 onClick={() => setSelectedFile(file)}
-                className={`flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors text-left ${
+                className={`flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors text-left whitespace-nowrap shrink-0 ${
                   selectedFile?.path === file.path
                     ? 'bg-primary/10 text-primary font-medium'
                     : 'hover:bg-muted text-muted-foreground hover:text-foreground'
                 }`}
               >
                 {getFileIcon(file.path)}
-                <span className="truncate">{file.path}</span>
+                <span className="truncate max-w-[150px] md:max-w-none">{file.path}</span>
               </button>
             ))}
           </div>
-        </ScrollArea>
+        </div>
       </div>
 
       {/* Code Editor Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {selectedFile ? (
           <>
-            <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-muted/10">
-              <div className="flex items-center gap-4">
-                <div className="flex items-center gap-2 text-sm font-medium">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between px-4 py-2 border-b border-border bg-muted/10 gap-2">
+              <div className="flex items-center gap-4 justify-between sm:justify-start w-full sm:w-auto">
+                <div className="flex items-center gap-2 text-sm font-medium truncate">
                   {getFileIcon(selectedFile.path)}
-                  {selectedFile.path}
+                  <span className="truncate">{selectedFile.path}</span>
                 </div>
-                <div className="flex items-center bg-muted rounded-md p-0.5">
+                <div className="flex items-center bg-muted rounded-md p-0.5 shrink-0">
                   <button
                     onClick={() => setViewMode('code')}
                     className={`px-3 py-1 text-xs font-medium rounded-sm transition-colors ${
@@ -208,15 +252,40 @@ export function CodeViewer({ files }: CodeViewerProps) {
                   </button>
                 </div>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 gap-1.5 text-muted-foreground hover:text-foreground"
-                onClick={handleCopy}
-              >
-                {isCopied ? <Check className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4" />}
-                <span className="text-xs">{isCopied ? 'Copied!' : 'Copy'}</span>
-              </Button>
+              <div className="flex items-center gap-1">
+                <Tooltip>
+                  <TooltipTrigger render={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 gap-1.5 text-muted-foreground hover:text-foreground"
+                      onClick={handleCopy}
+                    >
+                      {isCopied ? <Check className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4" />}
+                      <span className="text-xs">{isCopied ? 'Copied!' : 'Copy'}</span>
+                    </Button>
+                  } />
+                  <TooltipContent>
+                    <p>Copy nội dung file</p>
+                  </TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger render={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 gap-1.5 text-muted-foreground hover:text-foreground"
+                      onClick={handleDownload}
+                    >
+                      <Download className="w-4 h-4" />
+                      <span className="text-xs">Download</span>
+                    </Button>
+                  } />
+                  <TooltipContent>
+                    <p>Tải xuống file này</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
             </div>
             {viewMode === 'code' ? (
               <ScrollArea className={`flex-1 ${currentTheme === 'dark' ? 'bg-[#1e1e1e]' : 'bg-white'}`}>

@@ -6,7 +6,8 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Send, Bot, User, ImageIcon, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import Image from 'next/image';
+import { motion } from 'motion/react';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 interface ChatPanelProps {
   messages: Message[];
@@ -17,28 +18,54 @@ interface ChatPanelProps {
 export function ChatPanel({ messages, onSendMessage, isLoading }: ChatPanelProps) {
   const [input, setInput] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    if (messagesEndRef.current) {
+      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages, isLoading]);
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const processFile = (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      return;
+    }
     const reader = new FileReader();
     reader.onloadend = () => {
       setSelectedImage(reader.result as string);
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    processFile(file);
     
     // Reset input
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      processFile(file);
     }
   };
 
@@ -63,11 +90,27 @@ export function ChatPanel({ messages, onSendMessage, isLoading }: ChatPanelProps
   };
 
   return (
-    <div className="flex flex-col h-full">
-      <ScrollArea className="flex-1 p-4" ref={scrollRef}>
+    <div 
+      className={`flex flex-col h-full relative ${isDragging ? 'bg-primary/5' : ''}`}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {isDragging && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm border-2 border-dashed border-primary m-4 rounded-xl">
+          <div className="flex flex-col items-center gap-2 text-primary">
+            <ImageIcon className="w-10 h-10 animate-bounce" />
+            <p className="font-medium">Thả ảnh vào đây để tải lên</p>
+          </div>
+        </div>
+      )}
+      <ScrollArea className="flex-1 p-4">
         <div className="flex flex-col gap-6 pb-4">
           {messages.map((msg) => (
-            <div
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3 }}
               key={msg.id}
               className={`flex gap-3 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}
             >
@@ -95,10 +138,14 @@ export function ChatPanel({ messages, onSendMessage, isLoading }: ChatPanelProps
                   </div>
                 </div>
               </div>
-            </div>
+            </motion.div>
           ))}
           {isLoading && (
-            <div className="flex gap-3">
+            <motion.div 
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="flex gap-3"
+            >
               <div className="w-8 h-8 rounded-full bg-muted border border-border flex items-center justify-center shrink-0">
                 <Bot className="w-4 h-4" />
               </div>
@@ -109,8 +156,9 @@ export function ChatPanel({ messages, onSendMessage, isLoading }: ChatPanelProps
                   <div className="w-2 h-2 rounded-full bg-muted-foreground/40 animate-bounce" style={{ animationDelay: '300ms' }} />
                 </div>
               </div>
-            </div>
+            </motion.div>
           )}
+          <div ref={messagesEndRef} />
         </div>
       </ScrollArea>
       
@@ -135,16 +183,23 @@ export function ChatPanel({ messages, onSendMessage, isLoading }: ChatPanelProps
             ref={fileInputRef}
             onChange={handleImageUpload}
           />
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="h-10 w-10 shrink-0"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isLoading}
-          >
-            <ImageIcon className="w-4 h-4" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger render={
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="h-10 w-10 shrink-0"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isLoading}
+              >
+                <ImageIcon className="w-4 h-4" />
+              </Button>
+            } />
+            <TooltipContent>
+              <p>Đính kèm ảnh (Figma, mockup...)</p>
+            </TooltipContent>
+          </Tooltip>
           <Textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -153,14 +208,21 @@ export function ChatPanel({ messages, onSendMessage, isLoading }: ChatPanelProps
             className="min-h-[40px] max-h-[200px] resize-none pr-12 py-3"
             disabled={isLoading}
           />
-          <Button 
-            type="submit" 
-            size="icon" 
-            disabled={(!input.trim() && !selectedImage) || isLoading}
-            className="absolute right-2 bottom-2 h-8 w-8"
-          >
-            <Send className="w-4 h-4" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger render={
+              <Button 
+                type="submit" 
+                size="icon" 
+                disabled={(!input.trim() && !selectedImage) || isLoading}
+                className="absolute right-2 bottom-2 h-8 w-8"
+              >
+                <Send className="w-4 h-4" />
+              </Button>
+            } />
+            <TooltipContent>
+              <p>Gửi yêu cầu</p>
+            </TooltipContent>
+          </Tooltip>
         </form>
         <p className="text-xs text-muted-foreground text-center mt-1">
           Nhấn Enter để gửi, Shift + Enter để xuống dòng. Hỗ trợ đính kèm ảnh (Figma, mockup).
